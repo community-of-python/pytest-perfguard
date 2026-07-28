@@ -21,7 +21,7 @@ SOURCE_ROOT = PROJECT_ROOT / "src"
 def test_process_metrics_are_available() -> None:
     counter = CpuCounter()
     token = counter.start()
-    sum(range(10_000))
+    sum(range(5_000_000))
     measurement = counter.stop(token)
     counter.close()
 
@@ -70,7 +70,7 @@ def test_plugin_writes_one_current_artifact(tmp_path: Path) -> None:
         tmp_path,
         artifact,
         {
-            "test_example.py": "def test_example():\n    assert sum(range(10)) == 45\n",
+            "test_example.py": ("def test_example():\n    assert sum(range(5_000_000)) == 12_499_997_500_000\n"),
         },
     )
 
