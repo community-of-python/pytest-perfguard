@@ -140,7 +140,7 @@ The initial thresholds require both a relative increase and an absolute floor:
 | Metric | Relative increase | Absolute floor |
 | --- | ---: | ---: |
 | CPU instructions (per test and summed job) | 15% | 1,000,000 instructions |
-| Process CPU time (per test, summed job, and session) | 15% | 5 ms |
+| Process CPU time (summed job and session) | 15% | 5 ms |
 | RSS boundary growth (per test and summed positive growth) | 20% | 16 MiB |
 | Process end and peak RSS | 20% | 16 MiB |
 
@@ -153,6 +153,13 @@ They catch regressions that are individually below the absolute floor, such as
 Individual baselines use the source of the test function, so editing a different
 test in the same file does not reset them.
 
+Per-test process CPU remains in the raw artifact, but becomes a regression
+attribution only when the corresponding job aggregate also exceeds its rolling
+limit. Shared runners can move unrelated process work, garbage collection, and
+background activity between individual pytest calls; allowing an isolated call
+spike to fail the report produced false positives in real xdist trials. Per-test
+instruction counts and RSS growth remain independently guarded.
+
 ## Measurement scope and limitations
 
 - Linux instruction counting uses `perf_event_open`. Rootless or restricted
@@ -160,8 +167,9 @@ test in the same file does not reset them.
   `instructions`.
 - CPU time is process CPU consumed during each pytest call. Hardware
   instructions count only the thread running that call. The artifact records
-  these scopes explicitly, and CPU time remains checked when instructions are
-  available so threaded work is not silently ignored.
+  these scopes explicitly. Summed job and session CPU remain guarded so
+  threaded work is not silently ignored; individual CPU-time outliers are
+  reported only as attribution for a corroborated job regression.
 - RSS uses `/proc/self/statm` on Linux, working set on Windows, and peak RSS as a
   fallback. With xdist, process RSS is summed across the controller and workers,
   and per-test CPU is summed across workers; the artifact records the process

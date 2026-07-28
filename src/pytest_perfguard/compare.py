@@ -42,6 +42,7 @@ _JOB_HISTORY_METRICS = (
     "rss_positive_delta_bytes",
     "session_cpu_time_ns",
 )
+_PROCESS_CPU_METRICS = frozenset({"cpu_time_ns", "session_cpu_time_ns"})
 
 
 @dataclass(frozen=True)
@@ -105,24 +106,6 @@ def compare_runs(
             existing_bucket = buckets.get(fingerprint)
             bucket = existing_bucket if isinstance(existing_bucket, dict) else None
 
-        for test in current["tests"]:
-            if accept_baseline:
-                comparison = _accepted_test_comparison(
-                    job_key=job_key,
-                    environment_fingerprint_value=fingerprint,
-                    test=test,
-                )
-            else:
-                comparison = _compare_test(
-                    job_key=job_key,
-                    environment_fingerprint_value=fingerprint,
-                    test=test,
-                    bucket=bucket,
-                    thresholds=thresholds,
-                    min_samples=min_samples,
-                )
-            comparisons.append(comparison)
-
         if accept_baseline:
             job_comparison = _accepted_job_comparison(
                 job_key=job_key,
@@ -139,6 +122,29 @@ def compare_runs(
                 min_samples=min_samples,
             )
         job_comparisons.append(job_comparison)
+
+        corroborate_test_cpu_time = _has_violation_for_metrics(
+            job_comparison,
+            _PROCESS_CPU_METRICS,
+        )
+        for test in current["tests"]:
+            if accept_baseline:
+                comparison = _accepted_test_comparison(
+                    job_key=job_key,
+                    environment_fingerprint_value=fingerprint,
+                    test=test,
+                )
+            else:
+                comparison = _compare_test(
+                    job_key=job_key,
+                    environment_fingerprint_value=fingerprint,
+                    test=test,
+                    bucket=bucket,
+                    thresholds=thresholds,
+                    min_samples=min_samples,
+                    corroborate_cpu_time=corroborate_test_cpu_time,
+                )
+            comparisons.append(comparison)
 
         if mode == "record" and current.get("job_outcome") == "passed":
             if bucket is None:
@@ -362,6 +368,7 @@ def _compare_test(
     bucket: Mapping[str, Any] | None,
     thresholds: Thresholds,
     min_samples: int,
+    corroborate_cpu_time: bool,
 ) -> dict[str, Any]:
     result = _base_comparison(
         scope="test",
@@ -393,7 +400,14 @@ def _compare_test(
     if not isinstance(current_metrics, Mapping):
         return result
 
-    specs = _test_metric_specs(current_metrics, history, anchor, thresholds, min_samples)
+    specs = _test_metric_specs(
+        current_metrics,
+        history,
+        anchor,
+        thresholds,
+        min_samples,
+        corroborate_cpu_time=corroborate_cpu_time,
+    )
     _apply_metric_comparison(
         result=result,
         current_metrics=current_metrics,
@@ -608,9 +622,14 @@ def _test_metric_specs(
     anchor: Mapping[str, Any] | None,
     thresholds: Thresholds,
     min_samples: int,
+    *,
+    corroborate_cpu_time: bool,
 ) -> list[tuple[str, float, int]]:
+    cpu_specs = _cpu_metric_specs(current_metrics, history, anchor, thresholds, min_samples)
+    if not corroborate_cpu_time:
+        cpu_specs = [spec for spec in cpu_specs if spec[0] != "cpu_time_ns"]
     return [
-        *_cpu_metric_specs(current_metrics, history, anchor, thresholds, min_samples),
+        *cpu_specs,
         ("rss_delta_bytes", thresholds.rss_relative, thresholds.rss_absolute_bytes),
     ]
 
@@ -861,6 +880,16 @@ def _count_status(comparisons: Sequence[Mapping[str, Any]], status: str) -> int:
 
 def _count_signals(comparisons: Sequence[Mapping[str, Any]], field: str) -> int:
     return sum(isinstance(comparison.get(field), list) and bool(comparison[field]) for comparison in comparisons)
+
+
+def _has_violation_for_metrics(
+    comparison: Mapping[str, Any],
+    metric_names: frozenset[str],
+) -> bool:
+    violations = comparison.get("violations", [])
+    return isinstance(violations, list) and any(
+        isinstance(violation, Mapping) and violation.get("metric") in metric_names for violation in violations
+    )
 
 
 def _now() -> str:

@@ -39,6 +39,8 @@ def test_cli_records_history_then_reports_actionable_regression(
         assert run(arguments) == 0
 
     current["tests"][0]["metrics"]["cpu_time_ns"] = 20_000_001
+    current["job_metrics"]["cpu_time_ns"] = 20_000_001
+    current["job_metrics"]["session_cpu_time_ns"] = 22_000_001
     current["context"]["python_version"] = "3.14.0"
     current_path.write_text(json.dumps(current), encoding="utf-8")
 
@@ -61,7 +63,7 @@ def test_cli_records_history_then_reports_actionable_regression(
     assert "tests/test_example.py::test_example" in output
     assert "cpu_time_ns" in output
     junit = junit_path.read_text(encoding="utf-8")
-    assert 'failures="1"' in junit
+    assert 'failures="2"' in junit
     assert "<failure " in junit
 
 
@@ -168,13 +170,13 @@ def _current(*, cpu_time_ns: int) -> dict[str, Any]:
         "job_outcome": "passed",
         "job_metrics": {
             "cpu_instructions": None,
-            "cpu_time_ns": 10_000_000,
+            "cpu_time_ns": cpu_time_ns,
             "process_count": 1,
             "process_peak_rss_bytes": 60_000_000,
             "process_rss_end_bytes": 50_000_000,
             "process_rss_start_bytes": 50_000_000,
             "rss_positive_delta_bytes": 0,
-            "session_cpu_time_ns": 12_000_000,
+            "session_cpu_time_ns": cpu_time_ns + 2_000_000,
             "test_set_fingerprint": "set-a",
             "tests_measured": 1,
         },

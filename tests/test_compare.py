@@ -102,7 +102,7 @@ def test_detects_cpu_time_regression_across_python_upgrade() -> None:
         [
             _current(
                 cpu_time_ns=20_000_001,
-                job_cpu_time_ns=10_000_000,
+                job_cpu_time_ns=20_000_001,
                 python_version="3.14.0",
             ),
         ],
@@ -114,9 +114,30 @@ def test_detects_cpu_time_regression_across_python_upgrade() -> None:
     )
 
     assert results["summary"]["test_regressions"] == 1
+    assert results["summary"]["job_regressions"] == 1
     comparison = results["comparisons"][0]
     assert comparison["status"] == "regression"
     assert comparison["violations"][0]["metric"] == "cpu_time_ns"
+
+
+def test_per_test_cpu_time_requires_job_corroboration() -> None:
+    results = compare_runs(
+        [
+            _current(
+                cpu_time_ns=100_000_000,
+                job_cpu_time_ns=10_000_000,
+            ),
+        ],
+        _baseline(),
+        mode="compare",
+        thresholds=Thresholds(),
+        min_samples=3,
+        history_size=20,
+    )
+
+    assert results["summary"]["regressions"] == 0
+    assert results["comparisons"][0]["status"] == "ok"
+    assert results["comparisons"][0]["metrics_compared"] == ["rss_delta_bytes"]
 
 
 def test_cpu_time_remains_guarded_when_instruction_counting_is_available() -> None:
@@ -124,7 +145,7 @@ def test_cpu_time_remains_guarded_when_instruction_counting_is_available() -> No
     current = _current(
         cpu_time_ns=20_000_001,
         cpu_instructions=5_000_000,
-        job_cpu_time_ns=10_000_000,
+        job_cpu_time_ns=20_000_001,
     )
     results = compare_runs(
         [current],
@@ -137,6 +158,7 @@ def test_cpu_time_remains_guarded_when_instruction_counting_is_available() -> No
 
     assert results["comparisons"][0]["status"] == "regression"
     assert [violation["metric"] for violation in results["comparisons"][0]["violations"]] == ["cpu_time_ns"]
+    assert results["job_comparisons"][0]["status"] == "regression"
 
 
 def test_changed_test_source_is_not_compared() -> None:
@@ -250,7 +272,7 @@ def test_fixed_anchor_reports_gradual_drift_without_a_false_regression() -> None
 
     assert first_drift == 41
     assert baseline["summary"]["regressions"] == 0
-    comparison = baseline["comparisons"][0]
+    comparison = baseline["job_comparisons"][0]
     assert comparison["status"] == "drift"
     assert comparison["violations"] == []
     assert comparison["drifts"][0]["baseline_kind"] == "anchor"
@@ -278,12 +300,12 @@ def test_anchor_only_excess_is_drift_once_the_rolling_window_is_stable() -> None
         history_size=20,
     )
 
-    comparison = results["comparisons"][0]
+    comparison = results["job_comparisons"][0]
     assert comparison["status"] == "drift"
     assert comparison["violations"] == []
     assert comparison["drifts"][0]["anchor_limit"] == 115_000_000
     assert comparison["drifts"][0]["rolling_limit"] == 138_000_000
-    assert results["summary"]["test_drifts"] == 1
+    assert results["summary"]["job_drifts"] == 1
     assert results["summary"]["regressions"] == 0
 
 
@@ -312,9 +334,13 @@ def test_regression_and_anchor_drift_are_preserved_for_different_metrics() -> No
     comparison = results["comparisons"][0]
     assert comparison["status"] == "regression"
     assert [violation["metric"] for violation in comparison["violations"]] == ["rss_delta_bytes"]
-    assert [drift["metric"] for drift in comparison["drifts"]] == ["cpu_time_ns"]
+    assert comparison["drifts"] == []
+    assert [drift["metric"] for drift in results["job_comparisons"][0]["drifts"]] == [
+        "cpu_time_ns",
+        "session_cpu_time_ns",
+    ]
     assert results["summary"]["test_regressions"] == 1
-    assert results["summary"]["test_drifts"] == 1
+    assert results["summary"]["job_drifts"] == 1
 
 
 def test_job_aggregate_detects_many_small_cpu_regressions() -> None:
