@@ -1,0 +1,44 @@
+stages:
+  - test
+  - report
+
+variables:
+  PERFGUARD_VERSION: "0.1.0"
+
+# pytest-perfguard is installed as a locked development dependency. Its pytest11
+# entry point loads automatically; no test markers or fixtures are required.
+test:
+  stage: test
+  variables:
+    PERFGUARD: "1"
+  script:
+    - uv run pytest
+  artifacts:
+    when: always
+    expire_in: 1 day
+    paths:
+      - .perfguard/current/
+
+# This job performs no test rerun. It compares the current test artifact with
+# the latest successful target-branch artifact and preserves normal test gating.
+perfguard:
+  stage: report
+  needs:
+    - job: test
+      artifacts: true
+  script:
+    - uvx --from "pytest-perfguard==${PERFGUARD_VERSION}" pytest-perfguard gitlab
+  when: always
+  allow_failure: true
+  artifacts:
+    when: always
+    # This artifact is the database: do not inherit the instance's expiry.
+    expire_in: never
+    paths:
+      - .perfguard/results.json
+      - .perfguard/junit.xml
+    reports:
+      junit: .perfguard/junit.xml
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH

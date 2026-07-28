@@ -1,0 +1,82 @@
+[project]
+name = "pytest-perfguard"
+version = "0.1.0"
+description = "Automatic, low-overhead performance regression checks for pytest"
+readme = "README.md"
+authors = [{ name = "community-of-python" }]
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+dependencies = ["pytest>=7"]
+classifiers = [
+    "Framework :: Pytest",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+]
+
+[project.urls]
+Homepage = "https://github.com/community-of-python/pytest-perfguard"
+Issues = "https://github.com/community-of-python/pytest-perfguard/issues"
+
+[project.entry-points.pytest11]
+perfguard = "pytest_perfguard.plugin"
+
+[project.scripts]
+pytest-perfguard = "pytest_perfguard.cli:main"
+
+[dependency-groups]
+dev = [
+    "mypy",
+    "pytest",
+    "pytest-cov",
+    "pytest-xdist",
+    "ruff",
+]
+
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "pytest_perfguard"
+
+[tool.pytest.ini_options]
+addopts = "-ra"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.format]
+docstring-code-format = true
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "ANN401",
+    "ARG002",
+    "C901",
+    "COM812",
+    "CPY001",
+    "D1",
+    "D203",
+    "D213",
+    "EM",
+    "PERF203",
+    "PLR0911",
+    "PLR0913",
+    "PTH207",
+    "ISC001",
+    "TRY003",
+    "TRY004",
+]
+
+[tool.ruff.lint.extend-per-file-ignores]
+"tests/*.py" = ["PLR2004", "S101"]
+
+[tool.mypy]
+strict = true
