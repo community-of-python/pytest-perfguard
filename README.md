@@ -162,9 +162,12 @@ instruction counts and RSS growth remain independently guarded.
 
 ## Measurement scope and limitations
 
-- Linux instruction counting uses `perf_event_open`. Rootless or restricted
-  runners commonly deny it; the artifact then says `process_time`, never
-  `instructions`.
+- Linux instruction counting uses `perf_event_open`. Each pytest process runs
+  one brief startup calibration and validates the counter's scheduled time on
+  every read. Access denial, a zero/nonfunctional counter, no scheduled time,
+  or less than 90% scheduled time causes an automatic `process_time` fallback;
+  the artifact records the exact unavailable reason. This avoids both false
+  zero-instruction baselines and noisy heavily multiplexed baselines.
 - CPU time is process CPU consumed during each pytest call. Hardware
   instructions count only the thread running that call. The artifact records
   these scopes explicitly. Summed job and session CPU remain guarded so

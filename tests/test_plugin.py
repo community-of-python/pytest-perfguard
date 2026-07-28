@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import ctypes
+import errno
 import json
 import os
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -32,6 +34,105 @@ def test_process_metrics_are_available() -> None:
     assert current_rss_bytes() > 0
     assert peak_rss_bytes() > 0
     assert memory_backend() in {"peak_rss_fallback", "proc_rss", "windows_working_set"}
+
+
+@pytest.mark.parametrize(
+    ("value", "time_enabled", "time_running", "expected"),
+    [
+        (123, 1_000, 1_000, 123),
+        (900, 1_000, 900, 1_000),
+    ],
+)
+def test_instruction_count_normalizes_scheduled_time(
+    value: int,
+    time_enabled: int,
+    time_running: int,
+    expected: int,
+) -> None:
+    assert metrics_module._normalize_instruction_count(value, time_enabled, time_running) == expected  # noqa: SLF001
+
+
+@pytest.mark.parametrize(
+    ("value", "time_enabled", "time_running", "message"),
+    [
+        (100, 1_000, 899, "heavily multiplexed"),
+        (100, 1_000, 0, "not scheduled"),
+        (0, 1_000, 1_000, "returned zero"),
+        (100, 999, 1_000, "inconsistent timing"),
+    ],
+)
+def test_instruction_count_rejects_unreliable_readings(
+    value: int,
+    time_enabled: int,
+    time_running: int,
+    message: str,
+) -> None:
+    with pytest.raises(OSError, match=message):
+        metrics_module._normalize_instruction_count(value, time_enabled, time_running)  # noqa: SLF001
+
+
+def test_instruction_counter_uses_per_measurement_scheduling_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(metrics_module, "fcntl", SimpleNamespace(ioctl=mock.Mock()))
+    monkeypatch.setattr(
+        os,
+        "read",
+        mock.Mock(
+            side_effect=[
+                struct.pack("=QQQ", 100, 1_000, 1_000),
+                struct.pack("=QQQ", 90, 2_000, 1_900),
+            ]
+        ),
+    )
+    counter = metrics_module._InstructionCounter(42)  # noqa: SLF001
+
+    assert counter.stop() == 100
+    assert counter.stop() == 100
+
+
+def test_instruction_calibration_failure_falls_back_to_process_time() -> None:
+    instruction_counter = mock.Mock(spec=metrics_module._InstructionCounter)  # noqa: SLF001
+    instruction_counter.stop.side_effect = OSError("perf hardware instruction counter returned zero")
+
+    with mock.patch.object(
+        metrics_module._InstructionCounter,  # noqa: SLF001
+        "open",
+        return_value=(instruction_counter, None),
+    ):
+        counter = CpuCounter()
+
+    assert counter.backend == "process_time"
+    assert counter.unavailable_reason == (
+        "perf hardware counter calibration failed: perf hardware instruction counter returned zero"
+    )
+    instruction_counter.start.assert_called_once_with()
+    instruction_counter.stop.assert_called_once_with()
+    instruction_counter.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    ("error_number", "error_name"),
+    [
+        (errno.EPERM, "EPERM"),
+        (errno.EACCES, "EACCES"),
+    ],
+)
+def test_perf_event_open_reason_preserves_errno(
+    monkeypatch: pytest.MonkeyPatch,
+    error_number: int,
+    error_name: str,
+) -> None:
+    syscall = mock.Mock(return_value=-1)
+    libc = SimpleNamespace(syscall=syscall)
+    monkeypatch.setattr(metrics_module, "_perf_event_syscall_number", lambda: 298)
+    monkeypatch.setattr(metrics_module, "fcntl", SimpleNamespace())
+    monkeypatch.setattr(ctypes, "CDLL", lambda *_args, **_kwargs: libc)
+    monkeypatch.setattr(ctypes, "get_errno", lambda: error_number)
+
+    counter, reason = metrics_module._InstructionCounter.open()  # noqa: SLF001
+
+    assert counter is None
+    assert reason is not None
+    assert f"errno={error_number} {error_name}" in reason
 
 
 def test_runner_key_prefers_override_then_gitlab_identity(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -102,6 +203,12 @@ def test_plugin_writes_one_current_artifact(tmp_path: Path) -> None:
     assert record["outcome"] == "passed"
     assert record["metrics"]["cpu_time_ns"] > 0
     assert payload["environment"]["counter_backend"] in {"perf_event_open", "process_time"}
+    unavailable_reason = payload["environment"]["cpu_instructions_unavailable_reason"]
+    if payload["environment"]["counter_backend"] == "process_time":
+        assert isinstance(unavailable_reason, str)
+        assert unavailable_reason
+    else:
+        assert unavailable_reason is None
     assert payload["environment"]["cpu_time_scope"] == "pytest_call_process"
     assert payload["environment"]["memory_scope"] == "process_rss_boundaries"
     assert payload["environment"]["runner_key"] == "runner-123"
@@ -131,6 +238,32 @@ def test_xdist_workers_are_merged_into_one_artifact(tmp_path: Path) -> None:
     assert payload["job_metrics"]["tests_measured"] == 2
     assert payload["job_metrics"]["process_count"] >= 2
     assert payload["job_metrics"]["cpu_time_ns"] == sum(test["metrics"]["cpu_time_ns"] for test in payload["tests"])
+
+
+def test_xdist_environment_merges_counter_backends_and_reasons() -> None:
+    environment = plugin_module._merge_environments(  # noqa: SLF001
+        [
+            {
+                "counter_backend": "perf_event_open",
+                "cpu_instructions_scope": "current_thread",
+                "cpu_instructions_unavailable_reason": None,
+            },
+            {
+                "counter_backend": "process_time",
+                "cpu_instructions_scope": "unavailable",
+                "cpu_instructions_unavailable_reason": "errno=1 EPERM",
+            },
+            {
+                "counter_backend": "process_time",
+                "cpu_instructions_scope": "unavailable",
+                "cpu_instructions_unavailable_reason": "counter returned zero",
+            },
+        ]
+    )
+
+    assert environment["counter_backend"] == "mixed"
+    assert environment["cpu_instructions_scope"] == "mixed"
+    assert environment["cpu_instructions_unavailable_reason"] == "counter returned zero | errno=1 EPERM"
 
 
 def test_source_fingerprint_is_scoped_to_the_test_function(tmp_path: Path) -> None:

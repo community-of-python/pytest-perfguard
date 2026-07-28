@@ -207,6 +207,14 @@ def test_incompatible_runner_uses_a_separate_bucket() -> None:
     assert environment_fingerprint(current["environment"]) not in baseline["jobs"]["test"]["buckets"]
 
 
+def test_instruction_unavailable_reason_does_not_split_environment_bucket() -> None:
+    current = _current()
+    fingerprint = environment_fingerprint(current["environment"])
+    current["environment"]["cpu_instructions_unavailable_reason"] = "errno=1 EPERM"
+
+    assert environment_fingerprint(current["environment"]) == fingerprint
+
+
 def test_record_mode_keeps_rolling_history_but_not_a_moving_anchor() -> None:
     baseline = None
     for index in range(25):

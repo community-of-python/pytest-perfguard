@@ -127,14 +127,7 @@ class PerfguardPlugin:
             worker_environment = worker_fragment.get("environment")
             if isinstance(worker_environment, dict):
                 environments.append(worker_environment)
-        environment = dict(environments[0]) if environments else self._environment()
-        backends = {str(worker_environment.get("counter_backend")) for worker_environment in environments}
-        if len(backends) > 1:
-            environment = {
-                **environment,
-                "counter_backend": "mixed",
-                "cpu_instructions_scope": "mixed",
-            }
+        environment = _merge_environments(environments or [self._environment()])
 
         payload = {
             "schema_version": SCHEMA_VERSION,
@@ -199,6 +192,7 @@ class PerfguardPlugin:
         return {
             "architecture": platform.machine() or "unknown",
             "counter_backend": self._cpu_counter.backend,
+            "cpu_instructions_unavailable_reason": self._cpu_counter.unavailable_reason,
             "cpu_instructions_scope": instruction_scope,
             "cpu_model": cpu_model(),
             "cpu_time_scope": "pytest_call_process",
@@ -207,6 +201,25 @@ class PerfguardPlugin:
             "runner_key": _runner_key(),
             "xdist_workers": str(workers),
         }
+
+
+def _merge_environments(environments: list[dict[str, object]]) -> dict[str, object]:
+    environment = dict(environments[0])
+    backends = {str(worker_environment.get("counter_backend")) for worker_environment in environments}
+    scopes = {str(worker_environment.get("cpu_instructions_scope")) for worker_environment in environments}
+    reasons = sorted(
+        {
+            reason
+            for worker_environment in environments
+            if isinstance((reason := worker_environment.get("cpu_instructions_unavailable_reason")), str) and reason
+        }
+    )
+    environment["cpu_instructions_unavailable_reason"] = " | ".join(reasons) if reasons else None
+    if len(backends) > 1:
+        environment["counter_backend"] = "mixed"
+    if len(scopes) > 1:
+        environment["cpu_instructions_scope"] = "mixed"
+    return environment
 
 
 def _aggregate_job_metrics(
