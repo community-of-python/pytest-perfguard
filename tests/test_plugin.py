@@ -13,6 +13,7 @@ from unittest import mock
 import pytest
 
 import pytest_perfguard.metrics as metrics_module
+import pytest_perfguard.plugin as plugin_module
 from pytest_perfguard.metrics import CpuCounter, current_rss_bytes, memory_backend, peak_rss_bytes
 
 PROJECT_ROOT = Path(__file__).parents[1]
@@ -31,6 +32,21 @@ def test_process_metrics_are_available() -> None:
     assert current_rss_bytes() > 0
     assert peak_rss_bytes() > 0
     assert memory_backend() in {"peak_rss_fallback", "proc_rss", "windows_working_set"}
+
+
+def test_runner_key_prefers_override_then_gitlab_identity(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CI_RUNNER_ID", "runner-123")
+    monkeypatch.setenv("CI_RUNNER_DESCRIPTION", "shared-medium-host")
+
+    assert plugin_module._runner_key() == "shared-medium-host"  # noqa: SLF001
+
+    monkeypatch.setenv("PERFGUARD_RUNNER_KEY", "known-equivalent-pool")
+    assert plugin_module._runner_key() == "known-equivalent-pool"  # noqa: SLF001
+
+    monkeypatch.delenv("PERFGUARD_RUNNER_KEY")
+    monkeypatch.delenv("CI_RUNNER_DESCRIPTION")
+    monkeypatch.delenv("CI_RUNNER_ID")
+    assert plugin_module._runner_key() == "local"  # noqa: SLF001
 
 
 def test_windows_current_and_peak_rss_select_the_matching_working_set(
@@ -88,6 +104,8 @@ def test_plugin_writes_one_current_artifact(tmp_path: Path) -> None:
     assert payload["environment"]["counter_backend"] in {"perf_event_open", "process_time"}
     assert payload["environment"]["cpu_time_scope"] == "pytest_call_process"
     assert payload["environment"]["memory_scope"] == "process_rss_boundaries"
+    assert payload["environment"]["runner_key"] == "runner-123"
+    assert payload["context"]["runner_id"] == "runner-123"
     assert payload["job_metrics"]["cpu_time_ns"] == record["metrics"]["cpu_time_ns"]
     assert payload["job_metrics"]["process_count"] == 1
     assert payload["job_metrics"]["test_set_fingerprint"]
@@ -153,6 +171,7 @@ def _run_pytest(
     environment.update(
         {
             "CI_JOB_NAME": "test-compose",
+            "CI_RUNNER_ID": "runner-123",
             "PERFGUARD": "1",
             "PERFGUARD_OUTPUT": str(artifact),
             "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",

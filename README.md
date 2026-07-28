@@ -42,11 +42,12 @@ their results to the controller and the controller writes one job-level file.
 Do not put `allow_failure: true` on the normal test job: that would also make
 functional test failures non-blocking.
 
-Instead, retain the normal blocking test job and add a small artifact comparison
-job:
+Instead, retain the normal blocking test job and add small report jobs. The
+default-branch job keeps the rolling database, while merge-request output
+expires:
 
 ```yaml
-perfguard:
+.perfguard-report:
   stage: report
   needs:
     - job: test
@@ -57,12 +58,27 @@ perfguard:
   allow_failure: true
   artifacts:
     when: always
-    expire_in: never
     paths:
       - .perfguard/results.json
       - .perfguard/junit.xml
     reports:
       junit: .perfguard/junit.xml
+
+perfguard:
+  extends: .perfguard-report
+  artifacts:
+    expire_in: never
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: always
+
+perfguard-mr:
+  extends: .perfguard-report
+  artifacts:
+    expire_in: 30 days
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: always
 ```
 
 The complete example is in [`examples/gitlab-ci.yml`](examples/gitlab-ci.yml).
@@ -90,9 +106,13 @@ therefore appear in GitLab without downloading JSON.
 ## Baseline policy
 
 Results are compared only when architecture, CPU model, measurement backends,
-and xdist worker count match. Python version, lock hash, and commit SHA are
-recorded as diagnostic context rather than compatibility keys, so interpreter
-and dependency upgrades are compared.
+xdist worker count, and runner key match. On GitLab the runner key defaults to
+`CI_RUNNER_DESCRIPTION`, then `CI_RUNNER_ID`; `PERFGUARD_RUNNER_KEY` can group a
+known-homogeneous pool or separate another CI provider's machines. This
+prevents different shared-runner hosts from teaching one noisy baseline.
+Python version, lock hash, and commit SHA are recorded as diagnostic context
+rather than compatibility keys, so interpreter and dependency upgrades are
+compared.
 
 Each compatible series keeps two baselines with different purposes:
 
@@ -151,5 +171,6 @@ test in the same file does not reset them.
 - The proof of concept measures the pytest process. Separate application
   services require a service- or cgroup-level collector.
 - Shared runners with different CPU models build separate history buckets.
-- `.perfguard/results.json` is the baseline database. The GitLab example sets
-  `expire_in: never`; deleting that artifact restarts warm-up.
+- The default-branch `.perfguard/results.json` is the baseline database and uses
+  `expire_in: never`; deleting it restarts warm-up. Merge-request comparison
+  artifacts expire after 30 days in the example.

@@ -18,6 +18,7 @@ def _current(
     job_rss_positive_bytes: int | None = None,
     source_fingerprint: str = "source-a",
     cpu_name: str = "stable-cpu",
+    runner_key: str = "runner-a",
     python_version: str = "3.13.0",
     test_count: int = 1,
     test_set_fingerprint: str | None = None,
@@ -56,6 +57,7 @@ def _current(
             "cpu_time_scope": "pytest_call_process",
             "memory_backend": "proc_rss",
             "memory_scope": "process_rss_boundaries",
+            "runner_key": runner_key,
             "xdist_workers": "0",
         },
         "context": {
@@ -154,6 +156,22 @@ def test_changed_test_source_is_not_compared() -> None:
 def test_incompatible_cpu_uses_a_separate_bucket() -> None:
     baseline = _baseline()
     current = _current(cpu_name="different-cpu", cpu_time_ns=100_000_000)
+    results = compare_runs(
+        [current],
+        baseline,
+        mode="compare",
+        thresholds=Thresholds(),
+        min_samples=3,
+        history_size=20,
+    )
+
+    assert results["comparisons"][0]["status"] == "no_compatible_environment"
+    assert environment_fingerprint(current["environment"]) not in baseline["jobs"]["test"]["buckets"]
+
+
+def test_incompatible_runner_uses_a_separate_bucket() -> None:
+    baseline = _baseline()
+    current = _current(runner_key="runner-b", cpu_time_ns=100_000_000)
     results = compare_runs(
         [current],
         baseline,

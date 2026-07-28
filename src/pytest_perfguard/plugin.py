@@ -204,6 +204,7 @@ class PerfguardPlugin:
             "cpu_time_scope": "pytest_call_process",
             "memory_backend": memory_backend(),
             "memory_scope": "process_rss_boundaries",
+            "runner_key": _runner_key(),
             "xdist_workers": str(workers),
         }
 
@@ -285,7 +286,17 @@ def _run_context() -> dict[str, object]:
         "python_version": platform.python_version(),
         "pytest_version": pytest.__version__,
         "runner_description": os.environ.get("CI_RUNNER_DESCRIPTION"),
+        "runner_id": os.environ.get("CI_RUNNER_ID"),
     }
+
+
+def _runner_key() -> str:
+    return (
+        os.environ.get("PERFGUARD_RUNNER_KEY")
+        or os.environ.get("CI_RUNNER_DESCRIPTION")
+        or os.environ.get("CI_RUNNER_ID")
+        or "local"
+    )
 
 
 def _lock_hash() -> str | None:

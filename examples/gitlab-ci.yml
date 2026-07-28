@@ -19,9 +19,10 @@ test:
     paths:
       - .perfguard/current/
 
-# This job performs no test rerun. It compares the current test artifact with
-# the latest successful target-branch artifact and preserves normal test gating.
-perfguard:
+# These jobs perform no test rerun. The stable `perfguard` job records reusable
+# default-branch history; the MR-only job reads it and keeps only short-lived
+# comparison output.
+.perfguard-report:
   stage: report
   needs:
     - job: test
@@ -32,13 +33,25 @@ perfguard:
   allow_failure: true
   artifacts:
     when: always
-    # This artifact is the database: do not inherit the instance's expiry.
-    expire_in: never
     paths:
       - .perfguard/results.json
       - .perfguard/junit.xml
     reports:
       junit: .perfguard/junit.xml
+
+perfguard:
+  extends: .perfguard-report
+  artifacts:
+    # This artifact is the database: do not inherit the instance's expiry.
+    expire_in: never
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: always
+
+perfguard-mr:
+  extends: .perfguard-report
+  artifacts:
+    expire_in: 30 days
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: always

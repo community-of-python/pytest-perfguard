@@ -26,6 +26,7 @@ _HARD_ENVIRONMENT_FIELDS = (
     "cpu_instructions_scope",
     "memory_backend",
     "memory_scope",
+    "runner_key",
     "xdist_workers",
 )
 _TEST_HISTORY_METRICS = (
