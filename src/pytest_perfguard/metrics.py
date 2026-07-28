@@ -224,8 +224,17 @@ def _windows_rss_bytes(*, peak: bool) -> int:
     counters.cb = ctypes.sizeof(counters)
     kernel32: Any = ctypes.windll.kernel32  # type: ignore[attr-defined]
     psapi: Any = ctypes.windll.psapi  # type: ignore[attr-defined]
-    process = kernel32.GetCurrentProcess()
-    if not psapi.GetProcessMemoryInfo(process, ctypes.byref(counters), counters.cb):
+    get_current_process: Any = kernel32.GetCurrentProcess
+    get_current_process.restype = ctypes.c_void_p
+    get_process_memory_info: Any = psapi.GetProcessMemoryInfo
+    get_process_memory_info.argtypes = [
+        ctypes.c_void_p,
+        ctypes.POINTER(ProcessMemoryCounters),
+        ctypes.c_ulong,
+    ]
+    get_process_memory_info.restype = ctypes.c_int
+    process = get_current_process()
+    if not get_process_memory_info(process, ctypes.byref(counters), counters.cb):
         return 0
     return int(counters.PeakWorkingSetSize if peak else counters.WorkingSetSize)
 

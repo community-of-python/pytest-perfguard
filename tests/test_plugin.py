@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest import mock
 
 import pytest
 
@@ -35,25 +36,23 @@ def test_process_metrics_are_available() -> None:
 def test_windows_current_and_peak_rss_select_the_matching_working_set(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    class FakeKernel32:
-        def GetCurrentProcess(self) -> int:  # noqa: N802
-            return 42
+    def populate_counters(process: int, counters_pointer: Any, size: int) -> int:
+        assert process == 42
+        assert size > 0
+        counters_pointer._obj.WorkingSetSize = 111  # noqa: SLF001
+        counters_pointer._obj.PeakWorkingSetSize = 222  # noqa: SLF001
+        return 1
 
-    class FakePsapi:
-        def GetProcessMemoryInfo(  # noqa: N802
-            self,
-            process: int,
-            counters_pointer: Any,
-            size: int,
-        ) -> int:
-            counters_pointer._obj.WorkingSetSize = 111  # noqa: SLF001
-            counters_pointer._obj.PeakWorkingSetSize = 222  # noqa: SLF001
-            return 1
+    get_current_process = mock.Mock(return_value=42)
+    get_process_memory_info = mock.Mock(side_effect=populate_counters)
 
     monkeypatch.setattr(
         ctypes,
         "windll",
-        SimpleNamespace(kernel32=FakeKernel32(), psapi=FakePsapi()),
+        SimpleNamespace(
+            kernel32=SimpleNamespace(GetCurrentProcess=get_current_process),
+            psapi=SimpleNamespace(GetProcessMemoryInfo=get_process_memory_info),
+        ),
         raising=False,
     )
     monkeypatch.setattr(Path, "exists", lambda _self: False)
@@ -62,6 +61,8 @@ def test_windows_current_and_peak_rss_select_the_matching_working_set(
 
     assert current_rss_bytes() == 111
     assert peak_rss_bytes() == 222
+    assert get_current_process.restype is ctypes.c_void_p
+    assert get_process_memory_info.restype is ctypes.c_int
 
 
 def test_plugin_writes_one_current_artifact(tmp_path: Path) -> None:
