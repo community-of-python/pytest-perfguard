@@ -16,13 +16,36 @@ This repository currently contains a proof of concept. Its goals are:
   baseline adapts;
 - keep performance regressions non-blocking without masking functional failures.
 
+## How it compares
+
+Perfguard is a broad regression smoke detector for an existing test suite. It
+does not replace a controlled microbenchmark harness or an allocation profiler;
+those tools trade more setup or runtime for a more precise answer.
+
+| Tool | Test changes and run model | Signals and history | Best fit and trade-off |
+| --- | --- | --- | --- |
+| `pytest-perfguard` | No test changes; measures one normal pytest run | CPU instructions when available, process CPU time, and RSS; rolling and fixed baselines in GitLab artifacts | Broad, non-blocking CI coverage without a service; measurements are coarser than isolated benchmarks or allocation tracing |
+| [`pytest-benchmark`](https://pytest-benchmark.readthedocs.io/) | Uses the `benchmark` fixture and calibrated repetitions | Wall-clock distributions; JSON or Elasticsearch storage, comparisons, and fail expressions | Precise microbenchmarks; requires benchmark-specific tests and adds repeated execution |
+| [`pytest-codspeed`](https://codspeed.io/docs/reference/pytest-codspeed) | Uses a benchmark marker or fixture and instrumented benchmark runs | CPU simulation, wall time, or memory measurements with managed history and a dashboard | Stable hosted comparison workflow; requires selected benchmarks and the CodSpeed service |
+| [`asv`](https://asv.readthedocs.io/) | Uses a dedicated benchmark suite and can run it across commits and environment matrices | Timing, object or peak memory, and arbitrary numeric values; JSON history and a static web UI | Long-term package and interpreter comparisons; more setup, storage, and CI time |
+| [`pytest-monitor`](https://github.com/CFMTech/pytest-monitor) | Automatically records ordinary tests after installation | Duration, CPU usage, and memory in local SQLite or an optional server | The closest annotation-free collector; comparison and alert policy must be built around its recorded data |
+| [`pytest-memray`](https://pytest-memray.readthedocs.io/) | Traces existing tests with `--memray`; memory limits use markers | Allocation and peak-memory reports, per-test limits, and increase checks | Deep memory diagnosis; native allocation tracing costs more and threshold gates are explicit |
+| [`pytest-leaks`](https://github.com/abalkin/pytest-leaks) | Repeats each test through a command-line option | CPython reference-count and memory-block leaks; no historical baseline | Targeted reference-leak detection; requires a debug Python build and substantially extends the run |
+
+In practice, use Perfguard when the first requirement is coverage of unchanged
+tests with local GitLab history and low additional CI work. Use
+`pytest-benchmark` or [`pyperf`](https://pyperf.readthedocs.io/) for carefully
+isolated hot paths, CodSpeed when a managed dashboard is desirable, and ASV for
+performance across many commits, Python versions, or dependency versions.
+Memray and `pytest-leaks` are better follow-up tools when a broad RSS signal
+needs an allocation or reference-leak diagnosis.
+
 ## Install
 
-Once the proof of concept is released, add the package to the same environment
-as pytest:
+Add the package to the same environment as pytest:
 
 ```console
-uv add --dev pytest-perfguard==0.1.0
+uv add --dev pytest-perfguard==0.1.1
 ```
 
 The plugin is automatically discovered through pytest's `pytest11` entry point.
