@@ -164,7 +164,7 @@ The initial thresholds require both a relative increase and an absolute floor:
 | --- | ---: | ---: |
 | CPU instructions (per test and summed job) | 15% | 1,000,000 instructions |
 | Process CPU time (summed job and session) | 15% | 5 ms |
-| RSS boundary growth (per test and summed positive growth) | 20% | 16 MiB |
+| RSS boundary growth (summed positive growth and per-test attribution) | 20% | 16 MiB |
 | Process end and peak RSS | 20% | 16 MiB |
 
 Three compatible historical samples are required before gating. Thresholds and
@@ -176,12 +176,14 @@ They catch regressions that are individually below the absolute floor, such as
 Individual baselines use the source of the test function, so editing a different
 test in the same file does not reset them.
 
-Per-test process CPU remains in the raw artifact, but becomes a regression
-attribution only when the corresponding job aggregate also exceeds its rolling
-limit. Shared runners can move unrelated process work, garbage collection, and
-background activity between individual pytest calls; allowing an isolated call
-spike to fail the report produced false positives in real xdist trials. Per-test
-instruction counts and RSS growth remain independently guarded.
+Per-test process CPU and RSS growth remain in the raw artifact, but become
+regression attribution only when the corresponding job aggregate also exceeds
+its rolling limit. RSS attribution is corroborated specifically by summed
+positive RSS growth; process end and peak RSS remain independent job-level
+guards. Shared runners can move unrelated process work, garbage collection,
+lazy initialization, and allocator growth between individual pytest calls;
+allowing an isolated call spike to fail the report produced false positives in
+real xdist trials. Per-test instruction counts remain independently guarded.
 
 ## Measurement scope and limitations
 
