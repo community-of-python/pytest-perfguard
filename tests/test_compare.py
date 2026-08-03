@@ -82,6 +82,36 @@ def _current(
     }
 
 
+def _parametrized_rss_current(
+    rss_deltas_bytes: tuple[int, int],
+    *,
+    job_rss_positive_bytes: int,
+) -> dict[str, Any]:
+    current = _current(
+        job_rss_positive_bytes=job_rss_positive_bytes,
+        test_count=2,
+        test_set_fingerprint="parametrized-set",
+    )
+    current["environment"]["xdist_workers"] = "4"
+    for test, parameter, rss_delta_bytes in zip(
+        current["tests"],
+        ("False", "True"),
+        rss_deltas_bytes,
+        strict=True,
+    ):
+        test["nodeid"] = f"tests/test_example.py::test_parametrized[{parameter}]"
+        test["source_fingerprint"] = "parametrized-source"
+        test["metrics"].update(
+            {
+                "rss_boundary_peak_bytes": 50_000_000 + max(0, rss_delta_bytes),
+                "rss_delta_bytes": rss_delta_bytes,
+                "rss_end_bytes": 50_000_000 + rss_delta_bytes,
+                "rss_start_bytes": 50_000_000,
+            },
+        )
+    return current
+
+
 def _baseline(samples: int = 3, *, current: dict[str, Any] | None = None) -> dict[str, Any]:
     baseline = None
     for _ in range(samples):
@@ -137,7 +167,106 @@ def test_per_test_cpu_time_requires_job_corroboration() -> None:
 
     assert results["summary"]["regressions"] == 0
     assert results["comparisons"][0]["status"] == "ok"
-    assert results["comparisons"][0]["metrics_compared"] == ["rss_delta_bytes"]
+    assert results["comparisons"][0]["metrics_compared"] == []
+
+
+def test_uncorroborated_test_metrics_remain_warming_up_until_minimum_samples() -> None:
+    results = compare_runs(
+        [_current()],
+        _baseline(samples=1),
+        mode="compare",
+        thresholds=Thresholds(),
+        min_samples=3,
+        history_size=20,
+    )
+
+    assert results["comparisons"][0]["status"] == "warming_up"
+    assert results["comparisons"][0]["samples"] == 1
+
+
+def test_xdist_rss_redistribution_requires_job_corroboration() -> None:
+    baseline = None
+    for rss_deltas_bytes, job_rss_positive_bytes in (
+        ((0, 0), 344 * MIB),
+        ((29 * MIB, 16 * MIB), 310 * MIB),
+        ((2 * MIB, 32 * MIB), 328 * MIB),
+    ):
+        baseline = compare_runs(
+            [
+                _parametrized_rss_current(
+                    rss_deltas_bytes,
+                    job_rss_positive_bytes=job_rss_positive_bytes,
+                ),
+            ],
+            baseline,
+            mode="record",
+            thresholds=Thresholds(),
+            min_samples=3,
+            history_size=20,
+        )
+
+    results = compare_runs(
+        [_parametrized_rss_current((54 * MIB, 0), job_rss_positive_bytes=212 * MIB)],
+        baseline,
+        mode="compare",
+        thresholds=Thresholds(),
+        min_samples=3,
+        history_size=20,
+    )
+
+    assert results["summary"]["regressions"] == 0
+    assert results["job_comparisons"][0]["status"] == "ok"
+    assert all(comparison["status"] == "ok" for comparison in results["comparisons"])
+    assert all(comparison["metrics_compared"] == [] for comparison in results["comparisons"])
+
+
+def test_per_test_rss_is_attributed_when_job_positive_rss_regresses() -> None:
+    results = compare_runs(
+        [_current(rss_delta_bytes=20 * MIB)],
+        _baseline(),
+        mode="compare",
+        thresholds=Thresholds(),
+        min_samples=3,
+        history_size=20,
+    )
+
+    assert results["summary"]["test_regressions"] == 1
+    assert results["summary"]["job_regressions"] == 1
+    assert [violation["metric"] for violation in results["comparisons"][0]["violations"]] == [
+        "rss_delta_bytes",
+    ]
+    assert [violation["metric"] for violation in results["job_comparisons"][0]["violations"]] == [
+        "rss_positive_delta_bytes",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("metric_name", "current_value"),
+    [
+        ("process_rss_end_bytes", 70 * MIB),
+        ("process_peak_rss_bytes", 80 * MIB),
+    ],
+)
+def test_job_process_rss_regression_does_not_require_per_test_attribution(
+    metric_name: str,
+    current_value: int,
+) -> None:
+    current = _current()
+    current["job_metrics"][metric_name] = current_value
+
+    results = compare_runs(
+        [current],
+        _baseline(),
+        mode="compare",
+        thresholds=Thresholds(),
+        min_samples=3,
+        history_size=20,
+    )
+
+    assert results["summary"]["test_regressions"] == 0
+    assert results["summary"]["job_regressions"] == 1
+    assert results["comparisons"][0]["status"] == "ok"
+    assert [violation["metric"] for violation in results["job_comparisons"][0]["violations"]] == [metric_name]
 
 
 def test_cpu_time_remains_guarded_when_instruction_counting_is_available() -> None:

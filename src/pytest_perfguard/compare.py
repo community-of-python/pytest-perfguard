@@ -43,6 +43,7 @@ _JOB_HISTORY_METRICS = (
     "session_cpu_time_ns",
 )
 _PROCESS_CPU_METRICS = frozenset({"cpu_time_ns", "session_cpu_time_ns"})
+_POSITIVE_RSS_METRICS = frozenset({"rss_positive_delta_bytes"})
 
 
 @dataclass(frozen=True)
@@ -123,10 +124,7 @@ def compare_runs(
             )
         job_comparisons.append(job_comparison)
 
-        corroborate_test_cpu_time = _has_violation_for_metrics(
-            job_comparison,
-            _PROCESS_CPU_METRICS,
-        )
+        corroborate_test_cpu_time, corroborate_test_rss_delta = _test_metric_corroboration(job_comparison)
         for test in current["tests"]:
             if accept_baseline:
                 comparison = _accepted_test_comparison(
@@ -143,6 +141,7 @@ def compare_runs(
                     thresholds=thresholds,
                     min_samples=min_samples,
                     corroborate_cpu_time=corroborate_test_cpu_time,
+                    corroborate_rss_delta=corroborate_test_rss_delta,
                 )
             comparisons.append(comparison)
 
@@ -369,6 +368,7 @@ def _compare_test(
     thresholds: Thresholds,
     min_samples: int,
     corroborate_cpu_time: bool,
+    corroborate_rss_delta: bool,
 ) -> dict[str, Any]:
     result = _base_comparison(
         scope="test",
@@ -407,6 +407,7 @@ def _compare_test(
         thresholds,
         min_samples,
         corroborate_cpu_time=corroborate_cpu_time,
+        corroborate_rss_delta=corroborate_rss_delta,
     )
     _apply_metric_comparison(
         result=result,
@@ -417,7 +418,10 @@ def _compare_test(
         thresholds=thresholds,
         min_samples=min_samples,
     )
-    result["samples"] = _sample_count(baseline_test, history)
+    sample_count = _sample_count(baseline_test, history)
+    if not specs and (sample_count >= min_samples or anchor is not None):
+        result["status"] = "ok"
+    result["samples"] = sample_count
     return result
 
 
@@ -624,14 +628,14 @@ def _test_metric_specs(
     min_samples: int,
     *,
     corroborate_cpu_time: bool,
+    corroborate_rss_delta: bool,
 ) -> list[tuple[str, float, int]]:
-    cpu_specs = _cpu_metric_specs(current_metrics, history, anchor, thresholds, min_samples)
+    specs = _cpu_metric_specs(current_metrics, history, anchor, thresholds, min_samples)
     if not corroborate_cpu_time:
-        cpu_specs = [spec for spec in cpu_specs if spec[0] != "cpu_time_ns"]
-    return [
-        *cpu_specs,
-        ("rss_delta_bytes", thresholds.rss_relative, thresholds.rss_absolute_bytes),
-    ]
+        specs = [spec for spec in specs if spec[0] != "cpu_time_ns"]
+    if corroborate_rss_delta:
+        specs.append(("rss_delta_bytes", thresholds.rss_relative, thresholds.rss_absolute_bytes))
+    return specs
 
 
 def _job_metric_specs(
@@ -889,6 +893,13 @@ def _has_violation_for_metrics(
     violations = comparison.get("violations", [])
     return isinstance(violations, list) and any(
         isinstance(violation, Mapping) and violation.get("metric") in metric_names for violation in violations
+    )
+
+
+def _test_metric_corroboration(comparison: Mapping[str, Any]) -> tuple[bool, bool]:
+    return (
+        _has_violation_for_metrics(comparison, _PROCESS_CPU_METRICS),
+        _has_violation_for_metrics(comparison, _POSITIVE_RSS_METRICS),
     )
 
 
